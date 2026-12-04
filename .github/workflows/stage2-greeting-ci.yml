@@ -1,0 +1,64 @@
+# SYNTHETIC SCRATCH SEED: contains no project content. Same required job id and name as the
+# real workflow so ruleset behaviour can be tested. No paths filter and no matrix on purpose.
+name: Stage 2 Greeting CI
+
+"on":
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: stage2-greeting-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  verify-greeting:
+    name: Verify greeting module and unit tests
+    # Fixture control (Rev 5): a PR whose title contains the token [wse-skip-rc] gets this job
+    # conditionally skipped (N-18b1, N-18b2) without any workflow edit. Used only in an `if`
+    # expression, never in a shell.
+    if: ${{ !contains(github.event.pull_request.title, '[wse-skip-rc]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # Hosted-runner tripwire: must stay the first step.
+      - name: Hosted-runner tripwire
+        env:
+          CTX_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: |
+          if [ "$CTX_RUNNER_ENVIRONMENT" != "github-hosted" ] || [ "${RUNNER_ENVIRONMENT:-}" != "github-hosted" ]; then
+            echo "::error::Not a GitHub-hosted runner (context='$CTX_RUNNER_ENVIRONMENT', env='${RUNNER_ENVIRONMENT:-}')"
+            exit 1
+          fi
+          echo "Runner environment: github-hosted"
+
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Smoke check
+        run: |
+          python3 -c 'import scratch_add; assert scratch_add.add(1, 1) == 2; print("smoke: PASS")'
+
+      - name: Run unit tests
+        run: |
+          python3 -m unittest -v test_scratch_add.py
+
+      - name: Run workflow policy gate test
+        run: |
+          python3 -m unittest -v test_scratch_policy.py
+
+      # Rev 5: also run any test_*.py a fixture adds under wse/ (N-28 red fixture). Without
+      # wse/ test files this step is a no-op.
+      - name: Run fixture tests under wse/
+        run: |
+          if ls wse/test_*.py >/dev/null 2>&1; then
+            python3 -m unittest discover -v -s wse -p 'test_*.py'
+          else
+            echo "no wse/ fixture tests"
+          fi
